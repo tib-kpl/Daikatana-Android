@@ -18,6 +18,10 @@ import android.widget.Button;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
 
 /**
  * Ecran de demarrage : verifie que les fichiers du jeu sont presents au chemin memorise.
@@ -60,6 +64,7 @@ public class LauncherActivity extends Activity {
         resolutionButton.setOnClickListener(v -> openGraphicsSettings());
         findViewById(R.id.controller).setOnClickListener(v -> ControllerSettings.show(this));
         updateResolutionButton();
+        findViewById(R.id.storage).setOnClickListener(v -> chooseStorage());
         forcePick = ACTION_CHANGE_FOLDER.equals(getIntent().getAction()) || ACTION_SETTINGS.equals(getIntent().getAction());
     }
 
@@ -172,6 +177,97 @@ public class LauncherActivity extends Activity {
         resolutionButton.setText(getString(R.string.graphics_summary, GameData.getRenderHeight(this),
                 getResources().getStringArray(R.array.graphics_drivers)[
                         "software".equals(GameData.getRenderer(this)) ? 2 : "turnip".equals(GameData.getRenderer(this)) ? 1 : 0]));
+    }
+
+    /** Choix du volume (interne ou carte SD) dont le dossier de l'appli recoit les fichiers du jeu. */
+    private void chooseStorage() {
+        List<File> volumes = GameData.volumes(this);
+        String[] labels = new String[volumes.size()];
+        for (int i = 0; i < labels.length; i++) {
+            String name = i == 0 ? getString(R.string.storage_internal) : getString(R.string.storage_removable, i);
+            labels[i] = getString(R.string.storage_free, name,
+                    android.text.format.Formatter.formatFileSize(this, volumes.get(i).getUsableSpace()));
+        }
+        new AlertDialog.Builder(this).setTitle(R.string.storage_title)
+                .setItems(labels, (d, which) -> useAppFolder(volumes.get(which)))
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void useAppFolder(File volume) {
+        File target = GameData.appGameDir(volume);
+        if (!target.isDirectory() && !target.mkdirs()) {
+            pickError = getString(R.string.storage_copy_failed, target.getAbsolutePath());
+            refresh();
+            return;
+        }
+        File found = GameData.findDataDir(target);
+        if (found != null) {
+            GameData.savePath(this, found);
+            pickError = null;
+            forcePick = false;
+            refresh();
+            return;
+        }
+        String saved = GameData.getSavedPath(this);
+        File current = saved == null ? null : GameData.findDataDir(new File(saved));
+        if (current != null) {
+            new AlertDialog.Builder(this).setTitle(R.string.storage_copy_title)
+                    .setMessage(getString(R.string.storage_copy_message, current.getAbsolutePath(), target.getAbsolutePath()))
+                    .setPositiveButton(R.string.storage_copy_yes, (d, w) -> copyGame(current, target))
+                    .setNegativeButton(R.string.storage_copy_no, (d, w) -> keepEmptyTarget(target))
+                    .show();
+        } else {
+            keepEmptyTarget(target);
+        }
+    }
+
+    /** Memorise le dossier de l'appli meme vide : l'utilisateur y copie les fichiers lui-meme. */
+    private void keepEmptyTarget(File target) {
+        GameData.savePath(this, target);
+        pickError = getString(R.string.storage_empty, target.getAbsolutePath(),
+                String.join(", ", GameData.missingFiles(target)));
+        forcePick = true;
+        refresh();
+    }
+
+    private void copyGame(File from, File to) {
+        playButton.setVisibility(Button.GONE);
+        new Thread(() -> {
+            String error = null;
+            try {
+                copyTree(from, to, name -> runOnUiThread(() -> status.setText(getString(R.string.storage_copying, name))));
+            } catch (IOException e) {
+                error = getString(R.string.storage_copy_failed, e.getMessage());
+            }
+            String message = error;
+            runOnUiThread(() -> {
+                if (message == null) {
+                    GameData.savePath(this, to);
+                    pickError = null;
+                    forcePick = false;
+                } else {
+                    pickError = message;
+                }
+                refresh();
+            });
+        }).start();
+    }
+
+    private interface CopyProgress { void onFile(String name); }
+
+    private static void copyTree(File from, File to, CopyProgress progress) throws IOException {
+        File[] children = from.listFiles();
+        if (children == null) throw new IOException(from.getAbsolutePath());
+        if (!to.isDirectory() && !to.mkdirs()) throw new IOException(to.getAbsolutePath());
+        for (File child : children) {
+            File dest = new File(to, child.getName());
+            if (child.isDirectory()) {
+                copyTree(child, dest, progress);
+            } else if (!dest.isFile() || dest.length() != child.length()) {
+                progress.onFile(child.getName());
+                Files.copy(child.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
     }
 
     private void launchGame(File dataDir) {

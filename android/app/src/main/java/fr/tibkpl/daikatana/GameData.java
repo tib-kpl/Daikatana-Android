@@ -133,6 +133,25 @@ final class GameData {
     }
 
     /**
+     * Dossiers de l'appli (Android/data/<pkg>/files) des volumes montes : index 0 = stockage
+     * interne, les suivants = carte SD / USB. Aucune permission requise pour y ecrire.
+     */
+    static List<File> volumes(Context context) {
+        List<File> result = new ArrayList<>();
+        for (File dir : context.getExternalFilesDirs(null)) {
+            if (dir != null && Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState(dir))) {
+                result.add(dir);
+            }
+        }
+        return result;
+    }
+
+    /** Dossier du jeu dans le dossier de l'appli d'un volume. */
+    static File appGameDir(File volume) {
+        return new File(volume, "game");
+    }
+
+    /**
      * Convertit l'URI renvoyee par le selecteur de dossier Android en chemin reel.
      * Ex. "primary:Games/Daikatana" -> /storage/emulated/0/Games/Daikatana,
      *     "1234-ABCD:Daikatana"     -> /storage/1234-ABCD/Daikatana (carte SD).
